@@ -78,27 +78,49 @@ const pos=new THREE.Vector3(-1,0,2),spawn=pos.clone();
 let vy=0,ground=true,jumpHeld=false,mx=0,mz=0,conn=null,playing=false,won=false;
 const keys={};
 onkeydown=e=>keys[e.code]=true;onkeyup=e=>keys[e.code]=false;
-const stick=$('stick'),knob=$('knob');let sid=null;
-function move(e){
+const stick=$('stick'),knob=$('knob'),jump=$('jump');
+let yaw=0,pitch=.55;
+const fingers=new Map();
+function near(el,x,y){const r=el.getBoundingClientRect();return Math.hypot(x-r.left-r.width/2,y-r.top-r.height/2)<r.width/2+45}
+function steer(x,y){
   const r=stick.getBoundingClientRect();
-  let x=(e.clientX-r.left-60)/45,y=(e.clientY-r.top-60)/45;
-  const l=Math.hypot(x,y);if(l>1){x/=l;y/=l}
-  mx=x;mz=y;knob.style.transform=`translate(${x*35}px,${y*35}px)`;
+  let dx=(x-r.left-r.width/2)/45,dy=(y-r.top-r.height/2)/45;
+  const l=Math.hypot(dx,dy);if(l>1){dx/=l;dy/=l}
+  mx=dx;mz=dy;knob.style.transform=`translate(${dx*35}px,${dy*35}px)`;
 }
-stick.onpointerdown=e=>{sid=e.pointerId;stick.setPointerCapture(sid);move(e)};
-stick.onpointermove=e=>{if(e.pointerId===sid)move(e)};
-stick.onpointerup=stick.onpointercancel=()=>{sid=null;mx=mz=0;knob.style.transform=''};
-$('jump').onpointerdown=()=>jumpHeld=true;
-$('jump').onpointerup=$('jump').onpointercancel=$('jump').onpointerleave=()=>jumpHeld=false;
-
-let yaw=0,pitch=.55,cid=null,cx=0,cy=0;
-const cv=ren.domElement;
-cv.onpointerdown=e=>{if(cid!==null)return;cid=e.pointerId;cx=e.clientX;cy=e.clientY;cv.setPointerCapture(cid)};
-cv.onpointermove=e=>{if(e.pointerId!==cid)return;yaw-=(e.clientX-cx)*.008;pitch=Math.max(.1,Math.min(1.3,pitch+(e.clientY-cy)*.006));cx=e.clientX;cy=e.clientY};
-cv.onpointerup=cv.onpointercancel=cv.onlostpointercapture=e=>{if(e.pointerId===cid)cid=null};
-['gesturestart','gesturechange','dblclick','contextmenu'].forEach(n=>document.addEventListener(n,e=>e.preventDefault(),{passive:false}));
-document.addEventListener('touchmove',e=>e.preventDefault(),{passive:false});
-[cv,stick,$('jump')].forEach(el=>el.addEventListener('touchend',e=>e.preventDefault(),{passive:false}));
+function has(role){for(const f of fingers.values())if(f.role===role)return true;return false}
+function down(id,x,y){
+  const role=near(stick,x,y)?'stick':near(jump,x,y)?'jump':'cam';
+  if(role!=='jump'&&has(role))return;
+  fingers.set(id,{role,x,y});
+  if(role==='stick')steer(x,y);
+  if(role==='jump')jumpHeld=true;
+}
+function drag(id,x,y){
+  const f=fingers.get(id);if(!f)return;
+  if(f.role==='stick')steer(x,y);
+  if(f.role==='cam'){yaw-=(x-f.x)*.008;pitch=Math.max(.1,Math.min(1.3,pitch+(y-f.y)*.006))}
+  f.x=x;f.y=y;
+}
+function up(id){
+  const f=fingers.get(id);if(!f)return;
+  fingers.delete(id);
+  if(f.role==='stick'){mx=mz=0;knob.style.transform=''}
+  if(f.role==='jump')jumpHeld=has('jump');
+}
+const opt={passive:false};
+document.addEventListener('touchstart',e=>{
+  if(!playing||e.target.closest('#full'))return;
+  e.preventDefault();
+  for(const t of e.changedTouches)down(t.identifier,t.clientX,t.clientY);
+},opt);
+document.addEventListener('touchmove',e=>{e.preventDefault();for(const t of e.changedTouches)drag(t.identifier,t.clientX,t.clientY)},opt);
+['touchend','touchcancel'].forEach(n=>document.addEventListener(n,e=>{for(const t of e.changedTouches)up(t.identifier)}));
+addEventListener('pointerdown',e=>{if(playing&&e.pointerType==='mouse'&&!e.target.closest('#full'))down('m',e.clientX,e.clientY)});
+addEventListener('pointermove',e=>{if(e.pointerType==='mouse')drag('m',e.clientX,e.clientY)});
+addEventListener('pointerup',e=>{if(e.pointerType==='mouse')up('m')});
+addEventListener('blur',()=>{for(const id of [...fingers.keys()])up(id)});
+['gesturestart','gesturechange','dblclick','contextmenu'].forEach(n=>document.addEventListener(n,e=>e.preventDefault(),opt));
 const root=document.documentElement;
 $('full').onclick=()=>{
   const req=root.requestFullscreen||root.webkitRequestFullscreen;
