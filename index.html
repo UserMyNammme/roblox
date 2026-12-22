@@ -73,6 +73,19 @@ function player(color){
 let me=player(0x2d6cdf);
 const friend=player(0xe63946);friend.visible=false;
 const target=new THREE.Vector3();let targetRot=0;
+const tc=document.createElement('canvas');tc.width=512;tc.height=80;
+const tx=tc.getContext('2d');tx.fillStyle='#14233b';tx.fillRect(0,0,512,80);
+tx.fillStyle='#fff';tx.font='700 36px system-ui';tx.textAlign='center';tx.textBaseline='middle';tx.fillText('Игрок переподключается',256,42);
+const label=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(tc),depthTest:false}));
+label.scale.set(4.5,.7,1);label.position.y=2.6;label.visible=false;friend.add(label);
+let lost=false;
+function setLost(v){
+  if(v===lost)return;lost=v;label.visible=v;
+  for(const m of friend.children)if(m.isMesh){
+    if(v){m.userData.color=m.material.color.getHex();m.material.color.set(0x000000)}
+    else m.material.color.setHex(m.userData.color);
+  }
+}
 
 const pos=new THREE.Vector3(-1,0,2),spawn=pos.clone();
 let vy=0,ground=true,jumpHeld=false,mx=0,mz=0,conn=null,playing=false,won=false;
@@ -170,7 +183,7 @@ const myId=Math.random().toString(36).slice(2,10);
 function lock(v){$('host').disabled=$('join').disabled=v}
 function start(code,isHost){
   lock(true);say('Подключаюсь к серверу…');
-  const c=mqtt.connect('wss://broker.emqx.io:8084/mqtt',{connectTimeout:10000});
+  const c=mqtt.connect('wss://broker.emqx.io:8084/mqtt',{connectTimeout:10000,reconnectPeriod:1000,keepalive:10});
   const out=PREFIX+code+(isHost?'/host':'/guest'),inp=PREFIX+code+(isHost?'/guest':'/host');
   let friendId=null,heard=0,timer=null;
   const send=d=>{if(c.connected)c.publish(out,JSON.stringify({id:myId,...d}))};
@@ -183,7 +196,8 @@ function start(code,isHost){
       say('Комната не отвечает. Проверь код и что у друга открыта игра');
     },15000);
   }));
-  c.on('error',()=>say('Нет связи с сервером. Обнови страницу'));
+  c.on('error',()=>{if(!playing)say('Нет связи с сервером. Пробую снова…')});
+  c.on('offline',()=>{if(playing)status='Нет связи с сервером. Переподключаюсь…'});
   c.on('message',(topic,msg)=>{
     let d;try{d=JSON.parse(msg)}catch(e){return}
     if(!Array.isArray(d.p))return;
@@ -191,7 +205,8 @@ function start(code,isHost){
     if(friendId&&d.id!==friendId&&now-heard<5000)return;
     friendId=d.id;heard=now;
     target.fromArray(d.p);targetRot=d.r;
-    friend.visible=true;status='Вы играете вдвоём';
+    if(!friend.visible||lost)friend.position.copy(target);
+    setLost(false);friend.visible=true;status='Вы играете вдвоём';
     if(!playing){
       clearTimeout(timer);playing=true;$('menu').style.display='none';friend.position.copy(target);
       if(!isHost){
@@ -201,7 +216,10 @@ function start(code,isHost){
     }
   });
   setInterval(()=>{
-    if(friendId&&Date.now()-heard>5000){friend.visible=false;status='Друг пропал. Жду, когда вернётся…'}
+    if(!friendId)return;
+    const quiet=Date.now()-heard;
+    if(quiet>60000){setLost(false);friend.visible=false;friendId=null;status='Друг отключился'}
+    else if(quiet>3000){setLost(true);status=c.connected?'Игрок переподключается…':'Нет связи с сервером. Переподключаюсь…'}
   },1000);
 }
 $('host').onclick=()=>start(String(Math.floor(1000+Math.random()*9000)),true);
