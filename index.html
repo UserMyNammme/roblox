@@ -2,7 +2,9 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <title>Кубик-паркур на двоих</title>
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#8fd3ff;font-family:system-ui,sans-serif;color:#14233b;touch-action:none;user-select:none;-webkit-user-select:none}
@@ -17,10 +19,14 @@ input{background:#fff;width:150px;text-align:center}
 #jump{right:calc(24px + env(safe-area-inset-right))}
 #rotate{display:none;z-index:5;font-size:24px;font-weight:700}
 @media (orientation:portrait){#rotate{display:flex}}
+*{touch-action:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+input{user-select:text;-webkit-user-select:text}
+#full{position:fixed;top:calc(8px + env(safe-area-inset-top));right:calc(12px + env(safe-area-inset-right));z-index:4;font-size:14px;padding:8px 12px}
 </style>
 </head>
 <body>
 <div id="hud"></div>
+<button id="full">На весь экран</button>
 <div id="stick"><div id="knob"></div></div>
 <button id="jump">Прыжок</button>
 <div class="screen" id="menu">
@@ -85,12 +91,30 @@ stick.onpointerup=stick.onpointercancel=()=>{sid=null;mx=mz=0;knob.style.transfo
 $('jump').onpointerdown=()=>jumpHeld=true;
 $('jump').onpointerup=$('jump').onpointercancel=$('jump').onpointerleave=()=>jumpHeld=false;
 
+let yaw=0,pitch=.55,cid=null,cx=0,cy=0;
+const cv=ren.domElement;
+cv.onpointerdown=e=>{if(cid!==null)return;cid=e.pointerId;cx=e.clientX;cy=e.clientY;cv.setPointerCapture(cid)};
+cv.onpointermove=e=>{if(e.pointerId!==cid)return;yaw-=(e.clientX-cx)*.008;pitch=Math.max(.1,Math.min(1.3,pitch+(e.clientY-cy)*.006));cx=e.clientX;cy=e.clientY};
+cv.onpointerup=cv.onpointercancel=cv.onlostpointercapture=e=>{if(e.pointerId===cid)cid=null};
+['gesturestart','gesturechange','dblclick','contextmenu'].forEach(n=>document.addEventListener(n,e=>e.preventDefault(),{passive:false}));
+document.addEventListener('touchmove',e=>e.preventDefault(),{passive:false});
+[cv,stick,$('jump')].forEach(el=>el.addEventListener('touchend',e=>e.preventDefault(),{passive:false}));
+const root=document.documentElement;
+$('full').onclick=()=>{
+  const req=root.requestFullscreen||root.webkitRequestFullscreen;
+  if(document.fullscreenElement||document.webkitFullscreenElement){(document.exitFullscreen||document.webkitExitFullscreen).call(document)}
+  else if(req){req.call(root)}
+  else alert('На айфоне: открой игру в Safari, нажми «Поделиться», затем «На экран Домой» и запусти с новой иконки');
+};
+if(navigator.standalone)$('full').style.display='none';
+
 function step(dt){
   let x=mx+(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0);
   let dz=mz+(keys.KeyS||keys.ArrowDown?1:0)-(keys.KeyW||keys.ArrowUp?1:0);
   const l=Math.max(1,Math.hypot(x,dz));x/=l;dz/=l;
-  pos.x+=x*7*dt;pos.z+=dz*7*dt;
-  if(x||dz)me.rotation.y=Math.atan2(-x,-dz);
+  const wx=x*Math.cos(yaw)+dz*Math.sin(yaw),wz=dz*Math.cos(yaw)-x*Math.sin(yaw);
+  pos.x+=wx*7*dt;pos.z+=wz*7*dt;
+  if(x||dz)me.rotation.y=Math.atan2(-wx,-wz);
   if((jumpHeld||keys.Space)&&ground){vy=10;ground=false}
   const old=pos.y;vy-=25*dt;pos.y+=vy*dt;ground=false;
   for(const b of blocks){
@@ -111,7 +135,8 @@ function loop(t){
   if(playing)step(dt);else me.position.copy(pos);
   friend.position.lerp(target,Math.min(1,dt*15));friend.rotation.y=targetRot;
   if(conn&&conn.open&&t-sent>100){sent=t;conn.send({p:pos.toArray(),r:me.rotation.y})}
-  cam.position.set(pos.x,pos.y+6,pos.z+9);cam.lookAt(pos.x,pos.y+1,pos.z-2);
+  const d=11*Math.cos(pitch);
+  cam.position.set(pos.x+Math.sin(yaw)*d,pos.y+1+11*Math.sin(pitch),pos.z+Math.cos(yaw)*d);cam.lookAt(pos.x,pos.y+1,pos.z);
   $('hud').textContent=won?'Финиш! Ты добрался до верха':status;
   ren.render(scene,cam);requestAnimationFrame(loop);
 }
