@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Кубик-паркур на двоих</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#8fd3ff;font-family:system-ui,sans-serif;color:#14233b;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas{display:block}
+.screen{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#8fd3ff;text-align:center}
+button,input{font:700 18px system-ui;padding:12px 20px;border:3px solid #14233b;border-radius:8px;background:#ffd23f;color:#14233b}
+input{background:#fff;width:150px;text-align:center}
+#hud{position:fixed;top:8px;left:0;right:0;text-align:center;font-weight:700;pointer-events:none}
+#stick,#jump{position:fixed;bottom:calc(20px + env(safe-area-inset-bottom));width:120px;height:120px;border-radius:50%;background:#fff8;border:3px solid #14233b}
+#stick{left:calc(24px + env(safe-area-inset-left))}
+#knob{position:absolute;left:35px;top:35px;width:50px;height:50px;border-radius:50%;background:#14233b}
+#jump{right:calc(24px + env(safe-area-inset-right))}
+#rotate{display:none;z-index:5;font-size:24px;font-weight:700}
+@media (orientation:portrait){#rotate{display:flex}}
+</style>
+</head>
+<body>
+<div id="hud"></div>
+<div id="stick"><div id="knob"></div></div>
+<button id="jump">Прыжок</button>
+<div class="screen" id="menu">
+  <h1>Кубик-паркур на двоих</h1>
+  <button id="host">Создать комнату</button>
+  <input id="code" inputmode="numeric" maxlength="4" placeholder="Код">
+  <button id="join">Войти по коду</button>
+  <div id="msg"></div>
+</div>
+<div class="screen" id="rotate">Поверни телефон горизонтально</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x8fd3ff);
+const cam=new THREE.PerspectiveCamera(65,1,.1,500);
+const ren=new THREE.WebGLRenderer({antialias:true});
+ren.setPixelRatio(Math.min(devicePixelRatio,2));document.body.prepend(ren.domElement);
+function resize(){ren.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}
+addEventListener('resize',resize);resize();
+scene.add(new THREE.HemisphereLight(0xffffff,0x556644,1));
+
+const blocks=[];
+function box(w,h,d,c){return new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshLambertMaterial({color:c}))}
+function block(x,y,z,w,d,c){const m=box(w,1,d,c);m.position.set(x,y,z);scene.add(m);blocks.push({x,y,z,w,d})}
+block(0,-.5,0,12,12,0x58b84a);
+let z=-8,y=0;
+for(let i=1;i<=30;i++){
+  const x=Math.sin(i*1.7)*2.5;
+  if(i%5===0){y+=.5;block(x,y,z,i===30?10:5,i===30?10:5,i===30?0xffd23f:0xffffff)}
+  else{y+=.4;block(x,y,z,2.6,2.6,[0xff6b6b,0x6c5ce7,0xff9f43,0x2ec4b6][i%4])}
+  z-=i%5===4||i%5===0?5.5:4.3;
+}
+const finish=blocks[blocks.length-1];
+
+function player(color){
+  const g=new THREE.Group();
+  const add=(w,h,d,c,x,y,z)=>{const m=box(w,h,d,c);m.position.set(x,y,z);g.add(m)};
+  add(.8,.8,.5,color,0,.9,0);add(.6,.6,.6,0xffd9a8,0,1.6,0);
+  add(.3,.5,.3,0x14233b,-.22,.25,0);add(.3,.5,.3,0x14233b,.22,.25,0);
+  add(.1,.1,.05,0x14233b,-.13,1.68,-.31);add(.1,.1,.05,0x14233b,.13,1.68,-.31);
+  scene.add(g);return g;
+}
+let me=player(0x2d6cdf);
+const friend=player(0xe63946);friend.visible=false;
+const target=new THREE.Vector3();let targetRot=0;
+
+const pos=new THREE.Vector3(-1,0,2),spawn=pos.clone();
+let vy=0,ground=true,jumpHeld=false,mx=0,mz=0,conn=null,playing=false,won=false;
+const keys={};
+onkeydown=e=>keys[e.code]=true;onkeyup=e=>keys[e.code]=false;
+const stick=$('stick'),knob=$('knob');let sid=null;
+function move(e){
+  const r=stick.getBoundingClientRect();
+  let x=(e.clientX-r.left-60)/45,y=(e.clientY-r.top-60)/45;
+  const l=Math.hypot(x,y);if(l>1){x/=l;y/=l}
+  mx=x;mz=y;knob.style.transform=`translate(${x*35}px,${y*35}px)`;
+}
+stick.onpointerdown=e=>{sid=e.pointerId;stick.setPointerCapture(sid);move(e)};
+stick.onpointermove=e=>{if(e.pointerId===sid)move(e)};
+stick.onpointerup=stick.onpointercancel=()=>{sid=null;mx=mz=0;knob.style.transform=''};
+$('jump').onpointerdown=()=>jumpHeld=true;
+$('jump').onpointerup=$('jump').onpointercancel=$('jump').onpointerleave=()=>jumpHeld=false;
+
+function step(dt){
+  let x=mx+(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0);
+  let dz=mz+(keys.KeyS||keys.ArrowDown?1:0)-(keys.KeyW||keys.ArrowUp?1:0);
+  const l=Math.max(1,Math.hypot(x,dz));x/=l;dz/=l;
+  pos.x+=x*7*dt;pos.z+=dz*7*dt;
+  if(x||dz)me.rotation.y=Math.atan2(-x,-dz);
+  if((jumpHeld||keys.Space)&&ground){vy=10;ground=false}
+  const old=pos.y;vy-=25*dt;pos.y+=vy*dt;ground=false;
+  for(const b of blocks){
+    const top=b.y+.5;
+    if(Math.abs(pos.x-b.x)<b.w/2+.3&&Math.abs(pos.z-b.z)<b.d/2+.3&&vy<=0&&old>=top-.05&&pos.y<=top){
+      pos.y=top;vy=0;ground=true;
+      if(b.w>=5&&b.z<-5)spawn.set(b.x,top,b.z);
+      if(b===finish&&!won){won=true}
+    }
+  }
+  if(pos.y<spawn.y-12){pos.copy(spawn);vy=0}
+  me.position.copy(pos);
+}
+
+let last=performance.now(),sent=0,status='';
+function loop(t){
+  const dt=Math.min((t-last)/1000,.033);last=t;
+  if(playing)step(dt);else me.position.copy(pos);
+  friend.position.lerp(target,Math.min(1,dt*15));friend.rotation.y=targetRot;
+  if(conn&&conn.open&&t-sent>50){sent=t;conn.send({p:pos.toArray(),r:me.rotation.y})}
+  cam.position.set(pos.x,pos.y+6,pos.z+9);cam.lookAt(pos.x,pos.y+1,pos.z-2);
+  $('hud').textContent=won?'Финиш! Ты добрался до верха':status;
+  ren.render(scene,cam);requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+let peer;
+const PREFIX='kubik-parkur-';
+const say=s=>$('msg').textContent=s;
+function connected(c,isHost){
+  conn=c;
+  c.on('open',()=>{
+    status='Вы играете вдвоём';friend.visible=true;playing=true;$('menu').style.display='none';
+    if(!isHost){
+      me.children[0].material.color.set(0xe63946);friend.children[0].material.color.set(0x2d6cdf);
+      pos.x=1;spawn.x=1;
+    }
+  });
+  c.on('data',d=>{target.fromArray(d.p);targetRot=d.r});
+  c.on('close',()=>{conn=null;friend.visible=false;status='Друг вышел. Обновите страницу вдвоём, чтобы начать заново'});
+}
+function fail(e){
+  say(e.type==='peer-unavailable'?'Комната не найдена. Проверь код':'Не получилось подключиться. Обнови страницу и попробуй ещё раз');
+}
+function lock(){$('host').disabled=$('join').disabled=true}
+$('host').onclick=()=>{
+  const code=String(Math.floor(1000+Math.random()*9000));
+  lock();say('Создаю комнату…');
+  peer=new Peer(PREFIX+code);
+  peer.on('open',()=>say('Код комнаты: '+code+'. Жду друга…'));
+  peer.on('connection',c=>{if(conn){c.close();return}connected(c,true)});
+  peer.on('error',fail);
+};
+$('join').onclick=()=>{
+  const code=$('code').value.trim();
+  if(code.length!==4){say('Введи 4 цифры');return}
+  lock();say('Подключаюсь…');
+  peer=new Peer();
+  peer.on('open',()=>connected(peer.connect(PREFIX+code),false));
+  peer.on('error',e=>{fail(e);conn=null;$('host').disabled=$('join').disabled=false});
+};
+</script>
+</body>
+</html>
